@@ -1,0 +1,4 @@
+streamlit
+python-socketio
+streamlit-hotkeys
+streamlit-keyup

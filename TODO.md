@@ -1,0 +1,5 @@
+- [x] Add imports for base64 and os in streamlit_app.py
+- [x] Add function to load and encode PNG images to base64
+- [x] Modify render_grid to use base64 images for player heads instead of Unicode emojis
+- [x] Update game description to mention which player uses which emoji/image
+- [ ] Test the app to ensure images display correctl
