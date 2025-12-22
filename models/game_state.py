@@ -1,5 +1,12 @@
 from .crocodile import Crocodile, GRID_WIDTH, GRID_HEIGHT
 from .food import Food
+import streamlit as st
+
+# This acts as our "Database" to share games between different players
+@st.cache_resource
+def get_game_manager():
+    return {} # Stores game_key -> GameState object
+
 
 class GameState:
     def __init__(self, game_key):
