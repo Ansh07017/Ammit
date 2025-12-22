@@ -4,58 +4,71 @@ import pickle
 import time
 from models.game_state import GameState
 
-# Settings
-SERVER = socket.gethostbyname(socket.gethostname()) # Automatically gets your IP
+SERVER = socket.gethostbyname(socket.gethostname())
 PORT = 5555
-ADDR = (SERVER, PORT)
-
 server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-server.bind(ADDR)
+server.bind((SERVER, PORT))
 
-print(f"[STARTING] Server is starting on {SERVER}...")
+rooms = {} # { "room_id": {"state": GameState, "players": [conn1, conn2]} }
 
-game = GameState("multiplayer")
+def handle_client(conn, addr):
+    print(f"[NEW CONNECTION] {addr} connected.")
+    current_room = None
+    player_id = None
 
-def handle_client(conn, player):
-    global game
-    conn.send(str.encode(player)) # Tell client if they are p1 or p2
-    
     while True:
         try:
-            data = conn.recv(2048).decode()
+            data = conn.recv(4096)
             if not data: break
+            
+            msg = pickle.loads(data)
+            action = msg.get("action")
 
-            # Receive direction update from client
-            if data != "get":
-                direction = eval(data) # Convert string back to tuple
-                if player == "player1":
-                    game.crocodile1.change_direction(direction)
+            if action == "JOIN":
+                room_id = msg.get("room_id")
+                if room_id not in rooms:
+                    rooms[room_id] = {"state": GameState(room_id), "players": []}
+                
+                if len(rooms[room_id]["players"]) < 2:
+                    rooms[room_id]["players"].append(conn)
+                    current_room = room_id
+                    player_id = "player1" if len(rooms[room_id]["players"]) == 1 else "player2"
+                    conn.send(pickle.dumps({"status": "success", "p_id": player_id}))
                 else:
-                    game.crocodile2.change_direction(direction)
+                    conn.send(pickle.dumps({"status": "full"}))
 
-            # Send back the whole game state
-            conn.sendall(pickle.dumps(game.to_dict()))
-        except:
+            elif action == "UPDATE":
+                room = rooms.get(current_room)
+                if room:
+                    direction = msg.get("dir")
+                    if player_id == "player1":
+                        room["state"].crocodile1.change_direction(direction)
+                    else:
+                        room["state"].crocodile2.change_direction(direction)
+                    conn.send(pickle.dumps(room["state"].to_dict()))
+
+            elif action == "RESTART":
+                room = rooms.get(current_room)
+                if room:
+                    room["state"] = GameState(current_room)
+                    conn.send(pickle.dumps({"status": "restarted"}))
+
+        except Exception as e:
+            print(f"Error: {e}")
             break
 
-    print("Lost connection")
+    print(f"[DISCONNECT] {addr} disconnected.")
     conn.close()
 
-def game_loop():
+def game_engine():
     while True:
-        if game.running:
-            game.update()
-        time.sleep(0.1) # Game Speed
+        for room_id in list(rooms.keys()):
+            rooms[room_id]["state"].update()
+        time.sleep(0.15)
 
-# Start game logic in background
-threading.Thread(target=game_loop, daemon=True).start()
-
-server.listen(2)
-print("[LISTENING] Waiting for connections...")
-player_count = 0
+threading.Thread(target=game_engine, daemon=True).start()
+server.listen()
+print(f"Server started on {SERVER}")
 while True:
     conn, addr = server.accept()
-    player_count += 1
-    p_id = "player1" if player_count == 1 else "player2"
-    print(f"Connected to: {addr} as {p_id}")
-    threading.Thread(target=handle_client, args=(conn, p_id)).start()
+    threading.Thread(target=handle_client, args=(conn, addr)).start()
