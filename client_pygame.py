@@ -2,103 +2,134 @@ import pygame
 import socket
 import pickle
 import os
+import struct
 from models.crocodile import DIRECTIONS
 
-# --- CONFIG ---
-SERVER_IP = "10.189.40.41" # CHANGE TO YOUR SERVER IP
+SERVER_IP = "10.189.40.41" # <--- YOUR SERVER IP
 PORT = 5555
-WIDTH, HEIGHT = 600, 700 # Extra space for UI
+WIDTH, HEIGHT = 600, 650
 CELL_SIZE = 40
 pygame.init()
 win = pygame.display.set_mode((WIDTH, HEIGHT))
 font = pygame.font.SysFont("Arial", 30)
 big_font = pygame.font.SysFont("Arial", 50)
 
-# Load Images
+# Networking Helpers
+def send_msg(sock, msg):
+    data = pickle.dumps(msg)
+    sock.sendall(struct.pack('>I', len(data)) + data)
+
+def recv_msg(sock):
+    raw_msglen = recvall(sock, 4)
+    if not raw_msglen: return None
+    msglen = struct.unpack('>I', raw_msglen)[0]
+    data = recvall(sock, msglen)
+    return pickle.loads(data)
+
+def recvall(sock, n):
+    data = bytearray()
+    while len(data) < n:
+        packet = sock.recv(n - len(data))
+        if not packet: return None
+        data.extend(packet)
+    return data
+
+# Asset Loading
 def get_img(name):
-    return pygame.transform.scale(pygame.image.load(os.path.join("assets", name)), (CELL_SIZE, CELL_SIZE))
+    try:
+        path = os.path.join("assets", name)
+        return pygame.transform.scale(pygame.image.load(path), (CELL_SIZE, CELL_SIZE))
+    except:
+        s = pygame.Surface((CELL_SIZE, CELL_SIZE))
+        s.fill((0, 255, 0))
+        return s
 
 CROC1_IMG = get_img("emojis.com crocodile.png")
 CROC2_IMG = get_img("emojis.com moonknight.png")
 
 client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-client.connect((SERVER_IP, PORT))
-
-def draw_text(text, font, color, x, y):
-    img = font.render(text, True, color)
-    win.blit(img, (x, y))
+try:
+    client.connect((SERVER_IP, PORT))
+except:
+    print("Could not connect to server!")
 
 def menu_screen():
     room_input = ""
-    active = True
-    while active:
-        win.fill((50, 50, 50))
-        draw_text("Ammit Crocodile Game", big_font, (255, 255, 255), 80, 100)
-        draw_text("Enter Room Key:", font, (200, 200, 200), 100, 250)
+    while True:
+        win.fill((40, 40, 40))
+        text = big_font.render("Ammit Room Join", True, (255, 255, 255))
+        win.blit(text, (WIDTH//2 - text.get_width()//2, 100))
         
-        # Input Box
-        pygame.draw.rect(win, (255, 255, 255), (100, 300, 400, 50), 2)
-        draw_text(room_input + "|", font, (255, 255, 255), 110, 305)
-        draw_text("Press ENTER to Join", font, (0, 255, 0), 180, 400)
+        box = pygame.Rect(150, 250, 300, 50)
+        pygame.draw.rect(win, (255, 255, 255), box, 2)
+        txt = font.render(room_input, True, (255, 255, 255))
+        win.blit(txt, (box.x + 10, box.y + 10))
+        
+        hint = font.render("Type Key & Press Enter", True, (150, 150, 150))
+        win.blit(hint, (WIDTH//2 - hint.get_width()//2, 350))
 
         for event in pygame.event.get():
-            if event.type == pygame.QUIT: pygame.quit()
+            if event.type == pygame.QUIT: pygame.quit(); exit()
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_RETURN and room_input:
-                    client.send(pickle.dumps({"action": "JOIN", "room_id": room_input}))
-                    res = pickle.loads(client.recv(4096))
-                    if res["status"] == "success": return room_input, res["p_id"]
+                    send_msg(client, {"action": "JOIN", "room_id": room_input})
+                    res = recv_msg(client)
+                    if res and res["status"] == "success": return room_input, res["p_id"]
                 elif event.key == pygame.K_BACKSPACE: room_input = room_input[:-1]
                 else: room_input += event.unicode
         pygame.display.update()
 
-def game_loop(room_id, p_id):
-    run = True
+def game_loop(p_id):
     clock = pygame.time.Clock()
     current_dir = DIRECTIONS['UP']
-
-    while run:
-        clock.tick(30)
-        win.fill((30, 30, 30))
-
+    
+    while True:
+        clock.tick(60)
         for event in pygame.event.get():
-            if event.type == pygame.QUIT: run = False
+            if event.type == pygame.QUIT: return
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_UP: current_dir = DIRECTIONS['UP']
                 if event.key == pygame.K_DOWN: current_dir = DIRECTIONS['DOWN']
                 if event.key == pygame.K_LEFT: current_dir = DIRECTIONS['LEFT']
                 if event.key == pygame.K_RIGHT: current_dir = DIRECTIONS['RIGHT']
 
-        # Get State
-        client.send(pickle.dumps({"action": "UPDATE", "dir": current_dir}))
-        state = pickle.loads(client.recv(4096))
+        # Sync with Server
+        send_msg(client, {"action": "UPDATE", "dir": current_dir})
+        state = recv_msg(client)
+        if not state: break
 
-        # Draw Grid
+        # Draw
+        win.fill((20, 20, 20))
+        # Food
         fx, fy = state['food']['position']
-        pygame.draw.circle(win, (255, 0, 0), (fx*CELL_SIZE+20, fy*CELL_SIZE+20), 15)
+        pygame.draw.circle(win, (255, 50, 50), (fx*CELL_SIZE+20, fy*CELL_SIZE+20), 12)
+        # Crocodiles
         for pos in state['crocodile1']['positions']: win.blit(CROC1_IMG, (pos[0]*CELL_SIZE, pos[1]*CELL_SIZE))
         for pos in state['crocodile2']['positions']: win.blit(CROC2_IMG, (pos[0]*CELL_SIZE, pos[1]*CELL_SIZE))
 
-        # Check Game Over
+        # Game Over UI
         if not state['running']:
-            win.fill((0, 0, 0, 150))
-            draw_text(f"Winner: {state['winner']}", big_font, (255, 255, 0), 180, 250)
-            draw_text("Press R to Restart or Q to Quit", font, (255, 255, 255), 130, 350)
-            pygame.display.update()
+            overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, 180))
+            win.blit(overlay, (0, 0))
+            msg = big_font.render(f"Winner: {state['winner']}", True, (255, 255, 0))
+            win.blit(msg, (WIDTH//2 - msg.get_width()//2, 250))
+            retry = font.render("Press 'R' to Play Again", True, (255, 255, 255))
+            win.blit(retry, (WIDTH//2 - retry.get_width()//2, 350))
             
-            waiting = True
-            while waiting:
-                for event in pygame.event.get():
-                    if event.type == pygame.KEYDOWN:
-                        if event.key == pygame.K_r:
-                            client.send(pickle.dumps({"action": "RESTART"}))
-                            client.recv(1024) # sync
-                            waiting = False
-                        if event.key == pygame.K_q: return
-                pygame.display.update()
+            keys = pygame.key.get_pressed()
+            if keys[pygame.K_r]:
+                send_msg(client, {"action": "RESTART"})
+                recv_msg(client) # Wait for confirmation
 
         pygame.display.update()
-
-# Start
-room, p_id = menu_screen()
-game_loop(room, p_id)
+client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+try:
+    client.connect((SERVER_IP, PORT))
+    # If connection is successful, start the game
+    room, p_id = menu_screen()
+    game_loop(p_id)
+except Exception as e:
+    print(f"FAILED TO CONNECT: {e}")
+    print(f"Check if server.py is running on {SERVER_IP}")
+    pygame.quit()
